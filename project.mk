@@ -117,13 +117,13 @@ LD_DEFS						+= -Wl,--defsym=__HEAP_SIZE=$(HEAP_SIZE)
 # Размер стека
 LD_DEFS						+= -Wl,--defsym=__STACK_SIZE=$(STACK_SIZE)
 # Адрес начала FLASH_ROM
-LD_DEFS						+= -Wl,--defsym=FLASH_ORIGIN=0x08000000
+LD_DEFS						+= -Wl,--defsym=__ROM_BASE=0x08000000
 # Размер FLASH_ROM
-LD_DEFS						+= -Wl,--defsym=FLASH_SIZE=$(FLASH_SIZE)
+LD_DEFS						+= -Wl,--defsym=__ROM_SIZE=$(FLASH_SIZE)
 # Адрес RAM
-LD_DEFS						+= -Wl,--defsym=RAM_ORIGIN=0x20000000
+LD_DEFS						+= -Wl,--defsym=__RAM_BASE=0x20000000
 # Размер RAM
-LD_DEFS						+= -Wl,--defsym=RAM_SIZE=$(RAM_SIZE)
+LD_DEFS						+= -Wl,--defsym=__RAM_SIZE=$(RAM_SIZE)
 endif
 
 # -------------------- Каталоги поиска заголовочных файлов --------------
@@ -155,6 +155,11 @@ LIBLIST						+= m
 LIBS						+= -Wl,--start-group
 LIBS						+= $(foreach l,$(LIBLIST),-l$l)
 LIBS						+= -Wl,--end-group
+
+# -------------------- Конфигурирование системы отладки ----------------
+ifdef DEBUG_TRANSPORT
+	SELECT_TRANSPORT =  -c 'transport select $(DEBUG_TRANSPORT)'
+endif
 
 # -------------------- Правила сборки ----------------------------------
 
@@ -205,6 +210,30 @@ $(OBJ_DIR)/%.o: $(DEVICE_SRC_DIR)/%.c $(OBJ_DIR)
 # Подключение файлов зависимостей
 include $(wildcard $(OBJ_DIR)/*.d)
 
+openocd:
+	openocd -f interface/$(DEBUG_INTERFACE).cfg $(SELECT_TRANSPORT) -f target/stm32f1x.cfg
+
+gdb: $(TARGET_ELF)
+	gdb-multiarch -x openocd.gdb --tui $<
+
+flash-release:
+	make -C . -e DEBUG_BUILD=false
+	openocd -f interface/$(DEBUG_INTERFACE).cfg $(SELECT_TRANSPORT) -f target/stm32f1x.cfg \
+			-c 'init' \
+			-c 'reset halt' \
+			-c 'flash write_image erase $(TARGET_BIN) 0x08000000' \
+			-c 'flash verify_image $(TARGET_BIN) 0x08000000' \
+			-c 'reset halt' \
+			-c 'exit'
+
+verify: $(TARGET_BIN)
+	openocd -f interface/$(DEBUG_INTERFACE).cfg $(SELECT_TRANSPORT) -f target/stm32f1x.cfg \
+			-c 'init' \
+			-c 'reset halt' \
+			-c 'flash verify_image $(TARGET_BIN) 0x08000000' \
+			-c 'reset halt' \
+			-c 'exit'
+
 # Сокрытие вывод компиляции для целей
 .SILENT: $(BUILD_DIR)
 .SILENT: $(OBJ_DIR)
@@ -213,9 +242,15 @@ include $(wildcard $(OBJ_DIR)/*.d)
 .SILENT: clean
 .SILENT: $(TARGET_BIN)
 .SILENT: $(TARGET_OBJDUMP)
+.SILENT: $(OBJECTS)
+.SILENT: $(TARGET_ELF)
+.SILENT: flash-release
+.SILENT: verify
 
 # Экранирование (обязательное исполнение) целей сборки
 .PHONY: clean
 .PHONY: $(TARGET_ELF)
 .PHONY: $(TARGET_BIN)
 .PHONY: $(TARGET_OBJDUMP)
+.PHONY: gdb
+.PHONY: openocd
